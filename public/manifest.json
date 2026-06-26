@@ -1,0 +1,22 @@
+{
+  "name": "Taksi Durağı - Sürücü",
+  "short_name": "Taksi",
+  "description": "Güngören Taksi Durağı sürücü takip uygulaması",
+  "start_url": "/driver",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1a1d29",
+  "theme_color": "#ffd000",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

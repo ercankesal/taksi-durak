@@ -4,6 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#1a1d29" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Taksi" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <title>Sürücü Paneli - Taksi Durağı</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -189,6 +194,14 @@
 
   <script src="/socket.io/socket.io.js"></script>
   <script>
+    // Service Worker kaydı (PWA için)
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW kayıt hatası:', err));
+      });
+    }
+  </script>
+  <script>
     const socket = io();
     let watchId = null;
     let myStatus = 'available';
@@ -213,6 +226,9 @@
         toast('Tarayıcı GPS desteklemiyor', true);
         return;
       }
+      // Zaten çalışıyorsa tekrar başlatma
+      if (watchId !== null) return;
+
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
           const { latitude, longitude, speed, heading, accuracy } = pos.coords;
@@ -256,6 +272,45 @@
       }
     }
 
+    // Sayfa görünürlük değişiminde GPS'i yeniden başlat
+    // (telefon uykuya geçince veya başka app'e geçince tarayıcı GPS'i durdurabiliyor)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && socket && socket.connected && watchId === null) {
+        // Sayfa tekrar görünür oldu, GPS'i yeniden başlat
+        startGPS();
+        toast('GPS devam ettiriliyor...');
+      }
+    });
+
+    // Sayfa kapatılırken socket bağlantısını kopar ama bilgileri silme
+    window.addEventListener('beforeunload', () => {
+      if (socket) socket.disconnect();
+    });
+
+    // Socket yeniden bağlanınca GPS'i de yeniden başlat
+    socket.on('connect', () => {
+      if (myName && myPlate) {
+        socket.emit('driver:register', { name: myName, plate: myPlate });
+      }
+    });
+
+    // Arka plana atıldığında "uyku" uyarısı göster
+    let bgTimer = null;
+    document.addEventListener('visibilitychange', () => {
+      const gpsDot = document.getElementById('gps-dot');
+      if (document.visibilityState === 'hidden') {
+        // arka planda — 10 saniye sonra uyarı
+        bgTimer = setTimeout(() => {
+          // sadece log, kullanıcıya gösterme (rahatsız etme)
+          console.warn('Sayfa arka planda, GPS kesilebilir');
+        }, 10000);
+      } else {
+        if (bgTimer) clearTimeout(bgTimer);
+        gpsDot.classList.remove('off');
+        document.getElementById('gps-status').textContent = 'GPS Aktif';
+      }
+    });
+
     // Kayıtlı sürücü bilgilerini hatırla (localStorage)
     const SAVED_KEY = 'taksidurak_driver';
     function loadSaved() {
@@ -283,6 +338,9 @@
       document.getElementById('btn-register').textContent = '🔄 Tekrar Bağlan';
       document.querySelector('.helper').textContent = '📍 Kayıtlı bilgilerinizle tek dokunuşla bağlanabilirsiniz';
       if (saved.status === 'busy') myStatus = 'busy';
+      // Otomatik bağlan (sayfa yüklendiğinde socket bağlanınca)
+      myName = saved.name;
+      myPlate = saved.plate;
     }
 
     function doRegister() {
