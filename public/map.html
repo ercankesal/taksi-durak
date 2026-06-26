@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Taksi Durağı - Canlı İzleme</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+        crossorigin="" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { display: flex; }
+    #sidebar {
+      width: 320px;
+      background: #1a1d29;
+      color: #e8eaf0;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid #2a2f3e;
+    }
+    .header {
+      padding: 18px 20px;
+      background: linear-gradient(135deg, #ffd000 0%, #ffa500 100%);
+      color: #1a1d29;
+    }
+    .header h1 { font-size: 18px; font-weight: 700; }
+    .header p { font-size: 12px; opacity: 0.85; margin-top: 4px; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1px;
+      background: #2a2f3e;
+    }
+    .stat { background: #1a1d29; padding: 14px 10px; text-align: center; }
+    .stat .num { font-size: 22px; font-weight: 700; color: #ffd000; }
+    .stat .lbl { font-size: 11px; color: #8a90a0; margin-top: 2px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .filters {
+      padding: 12px 16px;
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid #2a2f3e;
+      flex-wrap: wrap;
+    }
+    .filter-btn {
+      padding: 6px 12px;
+      background: #2a2f3e;
+      border: none;
+      border-radius: 14px;
+      color: #b0b5c0;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .filter-btn.active { background: #ffd000; color: #1a1d29; font-weight: 600; }
+    .filter-btn:hover:not(.active) { background: #353a4a; }
+    #driver-list { flex: 1; overflow-y: auto; padding: 8px 0; }
+    .driver-item {
+      padding: 12px 16px;
+      border-bottom: 1px solid #232838;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: background 0.1s;
+    }
+    .driver-item:hover { background: #232838; }
+    .driver-dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .driver-dot.available { background: #4ade80; box-shadow: 0 0 8px #4ade80; }
+    .driver-dot.busy { background: #f87171; box-shadow: 0 0 8px #f87171; }
+    .driver-dot.offline { background: #6b7280; }
+    .driver-info { flex: 1; min-width: 0; }
+    .driver-info .name { font-size: 14px; font-weight: 600; }
+    .driver-info .meta { font-size: 11px; color: #8a90a0; margin-top: 2px; }
+    .driver-info .meta span { margin-right: 8px; }
+    #map { flex: 1; height: 100vh; }
+
+    .leaflet-popup-content-wrapper { background: #1a1d29; color: #e8eaf0; border-radius: 8px; }
+    .leaflet-popup-tip { background: #1a1d29; }
+    .leaflet-popup-content { margin: 12px 14px; font-size: 13px; line-height: 1.6; }
+    .leaflet-popup-content b { color: #ffd000; }
+    .empty-state {
+      padding: 40px 20px;
+      text-align: center;
+      color: #6b7280;
+      font-size: 13px;
+    }
+    .empty-state .icon { font-size: 40px; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <div id="sidebar">
+    <div class="header">
+      <h1>🚕 <span id="station-name">Taksi Durağı</span></h1>
+      <p id="station-addr">Yükleniyor...</p>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="num" id="cnt-total">0</div><div class="lbl">Toplam</div></div>
+      <div class="stat"><div class="num" id="cnt-avail">0</div><div class="lbl">Müsait</div></div>
+      <div class="stat"><div class="num" id="cnt-busy">0</div><div class="lbl">Mesgul</div></div>
+    </div>
+    <div class="filters">
+      <button class="filter-btn active" data-filter="all">Tümü</button>
+      <button class="filter-btn" data-filter="available">🟢 Müsait</button>
+      <button class="filter-btn" data-filter="busy">🔴 Mesgul</button>
+      <button class="filter-btn" data-filter="offline">⚫ Çevrimdışı</button>
+    </div>
+    <div id="driver-list">
+      <div class="empty-state">
+        <div class="icon">📡</div>
+        Sürücüler bekleniyor...
+      </div>
+    </div>
+  </div>
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+          crossorigin=""></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const map = L.map('map').setView([41.016165, 28.889083], 14);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap'
+    }).addTo(map);
+
+    // Durak pini
+    let stationMarker = null;
+    let stationCircle = null;
+
+    fetch('/api/station').then(r => r.json()).then(st => {
+      document.getElementById('station-name').textContent = st.name;
+      document.getElementById('station-addr').textContent = st.address;
+
+      const stationIcon = L.divIcon({
+        html: '<div style="background:#ffd000;width:36px;height:36px;border-radius:50%;border:3px solid #1a1d29;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 4px 12px rgba(0,0,0,.4);">🚖</div>',
+        className: '', iconSize: [36, 36], iconAnchor: [18, 18]
+      });
+      stationMarker = L.marker([st.lat, st.lng], { icon: stationIcon }).addTo(map)
+        .bindPopup(`<b>${st.name}</b><br>${st.address}`);
+      stationCircle = L.circle([st.lat, st.lng], { radius: st.radiusKm * 1000, color: '#ffd000', fillColor: '#ffd000', fillOpacity: 0.05, weight: 2, dashArray: '6 6' }).addTo(map);
+      map.setView([st.lat, st.lng], 14);
+    });
+
+    // Socket bağlantısı
+    const socket = io();
+    socket.emit('admin:subscribe');
+
+    const drivers = new Map();
+    const markers = new Map();
+    let activeFilter = 'all';
+
+    function driverIcon(status, heading = 0) {
+      const colors = { available: '#4ade80', busy: '#f87171', offline: '#6b7280' };
+      const c = colors[status] || '#6b7280';
+      return L.divIcon({
+        html: `<div style="position:relative;width:32px;height:32px;transform:rotate(${heading}deg);">
+          <div style="position:absolute;inset:0;background:${c};border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(0,0,0,.4);"></div>
+          <div style="position:absolute;top:-2px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:8px solid white;"></div>
+        </div>`,
+        className: '', iconSize: [32, 32], iconAnchor: [16, 16]
+      });
+    }
+
+    function popupHtml(d) {
+      const km = d.lat != null ? haversine(stationLat, stationLng, d.lat, d.lng).toFixed(2) : '-';
+      const ago = Math.round((Date.now() - d.updatedAt) / 1000);
+      return `<b>${d.name}</b><br>
+        Plaka: <b>${d.plate}</b><br>
+        Durum: ${statusText(d.status)}<br>
+        Hız: ${(d.speed || 0).toFixed(1)} km/s<br>
+        Duraktan: ${km} km<br>
+        Son: ${ago}s önce`;
+    }
+
+    let stationLat = 41.016165, stationLng = 28.889083;
+
+    function statusText(s) {
+      return { available: '🟢 Müsait', busy: '🔴 Meşgul', offline: '⚫ Çevrimdışı' }[s] || s;
+    }
+
+    function haversine(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    }
+
+    function renderList() {
+      const list = document.getElementById('driver-list');
+      const filtered = Array.from(drivers.values()).filter(d => activeFilter === 'all' || d.status === activeFilter);
+      if (filtered.length === 0) {
+        list.innerHTML = `<div class="empty-state"><div class="icon">📡</div>${activeFilter === 'all' ? 'Sürücüler bekleniyor...' : 'Bu kategoride sürücü yok'}</div>`;
+        return;
+      }
+      list.innerHTML = filtered.map(d => `
+        <div class="driver-item" data-id="${d.id}">
+          <div class="driver-dot ${d.status}"></div>
+          <div class="driver-info">
+            <div class="name">${escapeHtml(d.name)}</div>
+            <div class="meta">
+              <span>🚗 ${escapeHtml(d.plate)}</span>
+              <span>${statusText(d.status)}</span>
+            </div>
+          </div>
+        </div>
+      `).join('');
+      list.querySelectorAll('.driver-item').forEach(el => {
+        el.onclick = () => {
+          const d = drivers.get(el.dataset.id);
+          if (d?.lat != null) map.setView([d.lat, d.lng], 16);
+          const m = markers.get(el.dataset.id);
+          if (m) m.openPopup();
+        };
+      });
+    }
+
+    function escapeHtml(s) { return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+    function updateStats() {
+      const all = Array.from(drivers.values());
+      document.getElementById('cnt-total').textContent = all.length;
+      document.getElementById('cnt-avail').textContent = all.filter(d => d.status === 'available').length;
+      document.getElementById('cnt-busy').textContent = all.filter(d => d.status === 'busy').length;
+    }
+
+    socket.on('drivers:snapshot', list => {
+      drivers.clear();
+      list.forEach(d => drivers.set(d.id, d));
+      // mevcut markerları temizle
+      markers.forEach(m => map.removeLayer(m));
+      markers.clear();
+      list.forEach(d => addOrUpdateMarker(d));
+      renderList();
+      updateStats();
+    });
+
+    socket.on('driver:added', d => {
+      drivers.set(d.id, d);
+      renderList();
+      updateStats();
+    });
+
+    socket.on('driver:updated', d => {
+      drivers.set(d.id, d);
+      addOrUpdateMarker(d);
+      renderList();
+      updateStats();
+    });
+
+    socket.on('driver:removed', ({ id }) => {
+      drivers.delete(id);
+      const m = markers.get(id);
+      if (m) { map.removeLayer(m); markers.delete(id); }
+      renderList();
+      updateStats();
+    });
+
+    function addOrUpdateMarker(d) {
+      if (d.lat == null || d.lng == null) return;
+      let m = markers.get(d.id);
+      if (m) {
+        m.setLatLng([d.lat, d.lng]);
+        m.setIcon(driverIcon(d.status, d.heading));
+        m.setPopupContent(popupHtml(d));
+      } else {
+        m = L.marker([d.lat, d.lng], { icon: driverIcon(d.status, d.heading) }).addTo(map)
+          .bindPopup(popupHtml(d));
+        markers.set(d.id, m);
+      }
+    }
+
+    // Filtre butonları
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        activeFilter = btn.dataset.filter;
+        renderList();
+      };
+    });
+
+    // Sürekli popup tazele (süre sayacı için)
+    setInterval(() => {
+      drivers.forEach(d => {
+        const m = markers.get(d.id);
+        if (m && m.isPopupOpen()) m.setPopupContent(popupHtml(d));
+      });
+    }, 5000);
+  </script>
+</body>
+</html>
