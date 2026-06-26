@@ -48,20 +48,45 @@ io.on('connection', (socket) => {
       socket.emit('error:msg', 'İsim ve plaka zorunlu');
       return;
     }
+    const cleanName = String(name).slice(0, 40);
+    const cleanPlate = String(plate).slice(0, 15).toUpperCase();
+
+    // Aynı plakayla zaten bağlı bir sürücü varsa, eski bağlantıyı kapat
+    // (aynı kişi telefonunu kapatıp yeniden açtığında çakışma olmasın)
+    for (const [oldId, oldDriver] of drivers.entries()) {
+      if (oldDriver.plate === cleanPlate && oldId !== socket.id) {
+        console.log(`[driver-replace] ${cleanPlate} eski baglanti kapatiliyor`);
+        drivers.delete(oldId);
+        io.to('admins').emit('driver:removed', { id: oldId });
+        // eski socket'i kapat (yumuşak kopuş)
+        const oldSock = io.sockets.sockets.get(oldId);
+        if (oldSock) oldSock.emit('driver:kicked', { reason: 'Aynı plaka ile yeni bağlantı açıldı' });
+      }
+    }
+
+    // Eski bağlantıdan kalan konum bilgisi varsa al
+    let prevLoc = null;
+    for (const oldDriver of drivers.values()) {
+      if (oldDriver.plate === cleanPlate && oldDriver.id === socket.id) {
+        prevLoc = { lat: oldDriver.lat, lng: oldDriver.lng, speed: oldDriver.speed, heading: oldDriver.heading, status: oldDriver.status };
+        break;
+      }
+    }
+
     drivers.set(socket.id, {
       id: socket.id,
-      name: String(name).slice(0, 40),
-      plate: String(plate).slice(0, 15).toUpperCase(),
-      lat: null,
-      lng: null,
-      speed: 0,
-      heading: 0,
-      status: 'offline', // offline | available | busy
+      name: cleanName,
+      plate: cleanPlate,
+      lat: prevLoc?.lat ?? null,
+      lng: prevLoc?.lng ?? null,
+      speed: prevLoc?.speed ?? 0,
+      heading: prevLoc?.heading ?? 0,
+      status: prevLoc?.status ?? 'available',
       updatedAt: Date.now()
     });
     io.to('admins').emit('driver:added', drivers.get(socket.id));
-    socket.emit('driver:registered', { ok: true });
-    console.log(`[driver+] ${name} / ${plate}`);
+    socket.emit('driver:registered', { ok: true, reconnected: !!prevLoc });
+    console.log(`[driver+] ${cleanName} / ${cleanPlate}${prevLoc ? ' (reconnect)' : ''}`);
   });
 
   // GPS güncellemesi

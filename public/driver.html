@@ -161,6 +161,7 @@
 
     <button class="btn-primary" id="btn-register">Taksiye Bağlan ve GPS Aç</button>
     <p class="helper">📍 Konum iznine izin vermeniz gerekiyor</p>
+    <p style="text-align:center;margin-top:8px;font-size:12px;"><a href="#" id="edit-link" style="color:#8a90a0;text-decoration:underline;">Bilgileri değiştir / sıfırla</a></p>
   </div>
 
   <div class="card hidden" id="active-card">
@@ -255,7 +256,36 @@
       }
     }
 
-    document.getElementById('btn-register').onclick = () => {
+    // Kayıtlı sürücü bilgilerini hatırla (localStorage)
+    const SAVED_KEY = 'taksidurak_driver';
+    function loadSaved() {
+      try {
+        const raw = localStorage.getItem(SAVED_KEY);
+        if (!raw) return null;
+        const obj = JSON.parse(raw);
+        if (obj.name && obj.plate) return obj;
+      } catch (e) {}
+      return null;
+    }
+    function saveDriver(name, plate, status) {
+      try { localStorage.setItem(SAVED_KEY, JSON.stringify({ name, plate, status })); } catch (e) {}
+    }
+    function clearSaved() {
+      try { localStorage.removeItem(SAVED_KEY); } catch (e) {}
+    }
+
+    const saved = loadSaved();
+
+    // Sayfa açılınca kayıtlı bilgi varsa inputlara doldur, buton metnini değiştir
+    if (saved) {
+      document.getElementById('name').value = saved.name;
+      document.getElementById('plate').value = saved.plate;
+      document.getElementById('btn-register').textContent = '🔄 Tekrar Bağlan';
+      document.querySelector('.helper').textContent = '📍 Kayıtlı bilgilerinizle tek dokunuşla bağlanabilirsiniz';
+      if (saved.status === 'busy') myStatus = 'busy';
+    }
+
+    function doRegister() {
       const name = document.getElementById('name').value.trim();
       const plate = document.getElementById('plate').value.trim().toUpperCase();
       if (!name || !plate) {
@@ -263,15 +293,33 @@
         return;
       }
       myName = name; myPlate = plate;
+      saveDriver(name, plate, myStatus);
       socket.emit('driver:register', { name, plate });
-    };
+    }
+
+    document.getElementById('btn-register').onclick = doRegister;
+
+    // Enter tuşuyla da bağlanabilsin
+    document.getElementById('name').addEventListener('keydown', e => { if (e.key === 'Enter') doRegister(); });
+    document.getElementById('plate').addEventListener('keydown', e => { if (e.key === 'Enter') doRegister(); });
 
     socket.on('driver:registered', () => {
       document.getElementById('register-card').classList.add('hidden');
       document.getElementById('active-card').classList.remove('hidden');
       document.getElementById('driver-display').textContent = `${myName} • ${myPlate}`;
+      document.getElementById('my-status').textContent = myStatus === 'busy' ? '🔴 Meşgul' : '🟢 Müsait';
       startGPS();
-      toast('Bağlantı kuruldu');
+      toast(saved ? 'Tekrar bağlandı' : 'Bağlantı kuruldu');
+    });
+
+    socket.on('driver:reconnect', () => {
+      // Aynı sürücü zaten kayıtlıysa otomatik devam
+      document.getElementById('register-card').classList.add('hidden');
+      document.getElementById('active-card').classList.remove('hidden');
+      document.getElementById('driver-display').textContent = `${myName} • ${myPlate}`;
+      document.getElementById('my-status').textContent = myStatus === 'busy' ? '🔴 Meşgul' : '🟢 Müsait';
+      startGPS();
+      toast('Otomatik bağlandı');
     });
 
     socket.on('error:msg', m => toast(m, true));
@@ -281,6 +329,7 @@
       const labels = { available: '🟢 Müsait', busy: '🔴 Meşgul' };
       document.getElementById('my-status').textContent = labels[myStatus];
       socket.emit('driver:status', myStatus);
+      if (saved) saveDriver(saved.name, saved.plate, myStatus);
       toast(myStatus === 'available' ? 'Müsait olarak ayarlandı' : 'Meşgul olarak ayarlandı');
     };
 
@@ -289,10 +338,20 @@
       socket.disconnect();
       document.getElementById('active-card').classList.add('hidden');
       document.getElementById('register-card').classList.remove('hidden');
-      toast('Bağlantı kesildi');
-      // yeniden bağlanma için sayfayı yenilemek gerek
-      setTimeout(() => location.reload(), 1500);
+      toast('Bağlantı kesildi — bilgileriniz kayıtlı');
     };
+
+    // "Bilgileri değiştir" linki
+    const editLink = document.getElementById('edit-link');
+    if (editLink) {
+      editLink.onclick = (e) => {
+        e.preventDefault();
+        if (confirm('Kayıtlı sürücü bilgilerini silmek istediğinize emin misiniz?')) {
+          clearSaved();
+          location.reload();
+        }
+      };
+    }
 
     // Son güncelleme süresi sayacı
     setInterval(() => {
