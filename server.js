@@ -51,25 +51,19 @@ io.on('connection', (socket) => {
     const cleanName = String(name).slice(0, 40);
     const cleanPlate = String(plate).slice(0, 15).toUpperCase();
 
-    // Aynı plakayla zaten bağlı bir sürücü varsa, eski bağlantıyı kapat
-    // (aynı kişi telefonunu kapatıp yeniden açtığında çakışma olmasın)
+    // Aynı plakayla zaten bağlı bir sürücü varsa, eski bağlantının bilgilerini al ve kapat
+    // (aynı kişi telefonunu kapatıp yeniden açtığında çakışma olmasın, konum bilgisi korunsun)
+    let prevLoc = null;
+    let reconnected = false;
     for (const [oldId, oldDriver] of drivers.entries()) {
       if (oldDriver.plate === cleanPlate && oldId !== socket.id) {
-        console.log(`[driver-replace] ${cleanPlate} eski baglanti kapatiliyor`);
+        prevLoc = { lat: oldDriver.lat, lng: oldDriver.lng, speed: oldDriver.speed, heading: oldDriver.heading, status: oldDriver.status };
+        reconnected = true;
+        console.log(`[driver-replace] ${cleanPlate} eski baglanti kapatiliyor, konum korunuyor`);
         drivers.delete(oldId);
         io.to('admins').emit('driver:removed', { id: oldId });
-        // eski socket'i kapat (yumuşak kopuş)
         const oldSock = io.sockets.sockets.get(oldId);
         if (oldSock) oldSock.emit('driver:kicked', { reason: 'Aynı plaka ile yeni bağlantı açıldı' });
-      }
-    }
-
-    // Eski bağlantıdan kalan konum bilgisi varsa al
-    let prevLoc = null;
-    for (const oldDriver of drivers.values()) {
-      if (oldDriver.plate === cleanPlate && oldDriver.id === socket.id) {
-        prevLoc = { lat: oldDriver.lat, lng: oldDriver.lng, speed: oldDriver.speed, heading: oldDriver.heading, status: oldDriver.status };
-        break;
       }
     }
 
