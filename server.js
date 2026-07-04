@@ -31,6 +31,76 @@ app.get('/api/station', (req, res) => {
 // driverId -> { id, name, plate, stationId, lat, lng, speed, heading, status, updatedAt }
 const drivers = new Map();
 
+// HTTP REST API (Android native uygulama için — WebSocket'a gerek kalmadan basit POST)
+app.use(express.json());
+app.post('/api/driver/register', (req, res) => {
+  const { name, plate } = req.body || {};
+  if (!name || !plate) return res.status(400).json({ error: 'name ve plate zorunlu' });
+  const cleanName = String(name).slice(0, 40);
+  const cleanPlate = String(plate).slice(0, 15).toUpperCase();
+
+  // Aynı plakayla bağlı sürücü varsa kapat
+  let prevLoc = null;
+  for (const [oldId, d] of drivers.entries()) {
+    if (d.plate === cleanPlate) {
+      prevLoc = { lat: d.lat, lng: d.lng, speed: d.speed, heading: d.heading, status: d.status };
+      drivers.delete(oldId);
+      io.to('admins').emit('driver:removed', { id: oldId });
+    }
+  }
+
+  const id = 'http-' + Date.now() + '-' + Math.random().toString(36).slice(2,8);
+  drivers.set(id, {
+    id, name: cleanName, plate: cleanPlate,
+    lat: prevLoc?.lat ?? null, lng: prevLoc?.lng ?? null,
+    speed: prevLoc?.speed ?? 0, heading: prevLoc?.heading ?? 0,
+    status: prevLoc?.status ?? 'available',
+    updatedAt: Date.now()
+  });
+  io.to('admins').emit('driver:added', drivers.get(id));
+  console.log(`[http+] ${cleanName} / ${cleanPlate}`);
+  res.json({ ok: true, id, reconnected: !!prevLoc });
+});
+
+app.post('/api/driver/:id/location', (req, res) => {
+  const { id } = req.params;
+  const { lat, lng, speed, heading, status } = req.body || {};
+  const d = drivers.get(id);
+  if (!d) return res.status(404).json({ error: 'Sürücü bulunamadı' });
+  if (typeof lat !== 'number' || typeof lng !== 'number') {
+    return res.status(400).json({ error: 'lat, lng gerekli' });
+  }
+  d.lat = lat; d.lng = lng;
+  d.speed = speed ?? 0;
+  d.heading = heading ?? 0;
+  if (status) d.status = status;
+  d.updatedAt = Date.now();
+  io.to('admins').emit('driver:updated', d);
+  res.json({ ok: true });
+});
+
+app.post('/api/driver/:id/status', (req, res) => {
+  const { id } = req.params;
+  const { status } = req.body || {};
+  const d = drivers.get(id);
+  if (!d) return res.status(404).json({ error: 'Sürücü bulunamadı' });
+  d.status = status;
+  d.updatedAt = Date.now();
+  io.to('admins').emit('driver:updated', d);
+  res.json({ ok: true });
+});
+
+app.delete('/api/driver/:id', (req, res) => {
+  const { id } = req.params;
+  if (drivers.has(id)) {
+    drivers.delete(id);
+    io.to('admins').emit('driver:removed', { id });
+    res.json({ ok: true });
+  } else {
+    res.status(404).json({ error: 'Sürücü bulunamadı' });
+  }
+});
+
 io.on('connection', (socket) => {
   console.log('[+] Bağlantı:', socket.id);
 
